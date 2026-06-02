@@ -44,3 +44,9 @@ Phase 0: foundation. Phase 1 next: three-regime synthetic connectome generator
 
 Power-analysis figure across three regimes, plus working minimal biophysical
 model, for supervisor meeting late May 2026.
+
+## Always-check-before-using rule
+
+Before writing any code that imports from another module in this project,
+read the imported module first to verify exact function and column names.
+Do not invent shorter or "more natural" names than what is in the source.
