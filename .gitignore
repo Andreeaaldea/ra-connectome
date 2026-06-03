@@ -20,3 +20,8 @@ data/real/
 data/synthetic/*.csv
 data/synthetic/*.parquet
 notebooks/.ipynb_checkpoints/
+# NEURON compiled mechanism build artifacts (run nrnivmodl to regenerate)
+src/models/mod/x86_64/
+src/models/mod/arm64/
+src/models/mod/*.o
+src/models/mod/*.c
