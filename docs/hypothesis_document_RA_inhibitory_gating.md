@@ -48,6 +48,9 @@ The hypothesis is rejected if any of the following are observed:
 
 Each falsifier is independently informative: F1 rejects the cell-type story; F2 rejects the necessity of dendritic detail; F3 rejects the model's structural-to-functional translation. A partial outcome (e.g., F1 supported, F2 rejected) constrains the hypothesis rather than killing it outright and indicates which sub-claim to revise.
 
+## 5. Caveats
+
+LICONN measures structural synapse counts, not functional strengths. The relationship between these is non-trivial: synapse counts could be stable while individual synapses strengthen (Garst-Orozco's actual finding — strengthening and pruning, net direction unclear). So plugging the EPSC-derived log-ratio change directly into a model of synapse-count log-ratios is an approximation. If anything, the synapse-count change will be smaller than the functional-strength change, because functional changes include both count and strength contributions.
 ---
 
 ## Appendix: priors, sources, and confidence flags

@@ -50,3 +50,11 @@ model, for supervisor meeting late May 2026.
 Before writing any code that imports from another module in this project,
 read the imported module first to verify exact function and column names.
 Do not invent shorter or "more natural" names than what is in the source.
+
+## Effect-size calibration note
+
+LICONN measures structural synapse counts; published literature (Garst-Orozco
+2014, Stark & Perkel 1999) measures functional EPSC currents. Structural and
+functional effect sizes are related but not identical. Default delta_PN = -0.6
+is a conservative planning value derived from functional priors with downward
+adjustment for the structural-vs-functional mapping.
