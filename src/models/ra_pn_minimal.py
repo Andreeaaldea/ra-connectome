@@ -43,16 +43,13 @@ Three deliberate assumptions
 1. Morphology: a 4-compartment unbranched cable, not a reconstructed RA PN.
 2. GABA conductance magnitude (nS): unmeasured in finch RA -> swept free
    parameter (`set_gaba_conductance`), kinetics provisional.
-3. No fast-spiking machinery: soma uses standard Hodgkin-Huxley; the
-   resurgent-Na+ / fast-spiking apparatus (Zemel 2021) is NOT modelled, so
-   this model CANNOT reproduce 300-600 Hz singing bursts and is not intended
-   to. The F-I check is qualitative plausibility only. CONCRETE CONSEQUENCE:
-   standard HH at celsius=35 has Q10-accelerated K+ kinetics, which raises
-   rheobase and shrinks spike amplitude; a 0.2 nA somatic step does NOT elicit
-   a spike (Vmax ~ -45 mV), the first spike appears near ~0.5 nA, and full
-   overshoot only near ~2 nA. This is expected behaviour of standard HH at
-   35 C, not a parameter error -- it is precisely why a finch-specific
-   fast-spiking channel set would be needed for realistic firing.
+3. No fast-spiking machinery, and F-I realism out of scope: the soma uses
+   standard Hodgkin-Huxley. The resurgent-Na+/fast-spiking apparatus
+   (Zemel 2021) is NOT modelled. Separately, stock hh at celsius=35 is
+   type-II and fires only in a ~350-600 Hz band (a squid-Q10 artifact, not
+   RA biology), so no quantitative F-I curve is claimed; densities are
+   tuned only for plausible rest, R_in, C_m, and rheobase. See REASONING in
+   _set_intrinsic_properties and forward dependency 4.
 
 Custom mechanism
 ----------------
@@ -71,6 +68,12 @@ Forward dependencies (NOT modelled in Phase 4)
    PNs vs GABRG1 in the NPY+ cluster (Nevue et al. 2023, Cell Reports
    42:113344). Inhibition here is a single undifferentiated GABA-A source.
 3. RA collateral excitation (AMPA + NMDA between PNs) is not represented.
+4. Realistic spike generator: stock hh at 35C cannot produce a plausible
+   firing-rate regime (type-II, ~350-600 Hz). Spike-timing-variance output,
+   needed for the F3 comparison to Zemel 2021 / Olveczky 2011 trial-to-trial
+   variability, requires a temperature-corrected HH-formalism mechanism or a
+   finch-specific channel model. Deferred to the phase that makes that
+   comparison.
 
 # === CRITICAL SCIENTIFIC CONSTRAINTS ===
 # REASONING: HVC and LMAN terminals form ADJACENT synapses on the SAME
@@ -240,18 +243,14 @@ class RAPNMinimal:
 
         Knobs:
         - C_m (~95 pF target) is set by ``cm`` (1 uF/cm^2) times total membrane
-          area; the chosen geometry (soma 15x15 um + 3 dends 300x3 um ~=
-          9.2e3 um^2) gives ~92 pF.
-        - R_in (~125 MOhm target) is dominated by the soma HH resting
-          conductance, so the SOMA DIAMETER (15 um) is the primary R_in knob;
-          ``g_pas`` and ``Ra`` are secondary trims on the dendritic
-          contribution. Empirically this set gives measured R_in ~130 MOhm.
-
-        # NOTE: standard "hh" has a substantial resting K+ conductance, so the
-        #   soma diameter -- not g_pas -- is what controls R_in here. A 20 um
-        #   soma sits near ~70 MOhm; 15 um brings R_in up to the ~125 MOhm
-        #   target while keeping C_m ~92 pF. Both Garst-Orozco intrinsic targets
-        #   are therefore met within ~5-10%.
+          area; the geometry (soma 15x15 um + 3 dends 300x3 um ~= 9.2e3 um^2)
+          gives ~92 pF.
+        - R_in (~125 MOhm target) is set primarily by the soma leak ``gl_hh``,
+          the dominant resting conductance once the HH gating densities are
+          tuned, with the 15 um soma diameter and dendritic ``g_pas`` as
+          secondary contributors. This set gives measured R_in ~125 MOhm.
+        - V_rest (~-65 mV) is pinned by ``el_hh`` (and ``e_pas`` on the dends)
+          against the residual HH window currents.
         """
         # Single resting potential. e_pas = -65 mV used as the model's V_rest.
         # CITATION_NEEDED: exact 35 C Garst-Orozco resting potential not read
@@ -262,15 +261,39 @@ class RAPNMinimal:
         g_pas = 1.0e-5  # S/cm^2 (R_m ~ 100 kOhm.cm^2) -> secondary R_in trim
         ra = 150.0  # ohm.cm axial resistance -> electrotonic separation
 
-        # Soma: standard Hodgkin-Huxley spiking mechanism.
-        # REASONING: HH chosen as least-assumption spiking mechanism; no
-        #   finch-specific channel model exists. RA PN resurgent-Na+/
-        #   fast-spiking machinery (Zemel 2021) is deliberately NOT modelled,
-        #   so this model CANNOT reproduce 300-600 Hz singing bursts and is
-        #   not intended to. F-I sanity bar is qualitative plausibility only.
+        # Tuned standard-HH soma densities (the most stable set found; see
+        # REASONING below). Defaults would be squid-axon 6.3 C values.
+        gnabar = 0.6  # S/cm^2 -> Na+ density, sets spike amplitude
+        gkbar = 0.05  # S/cm^2 -> K+ density
+        gl_hh = 1.02e-3  # S/cm^2 -> primary R_in knob (dominant resting g)
+        el_hh = -65.0  # mV -> pins V_rest against HH window currents
+
+        # Soma: standard Hodgkin-Huxley spike generator with tuned densities.
+        # REASONING: The soma uses standard Hodgkin-Huxley ("hh") as a generic,
+        #   least-assumption spike generator. Channel DENSITIES are tuned so
+        #   resting potential (~-65 mV), R_in (~125 MOhm), C_m (~95 pF), and
+        #   rheobase (~0.05-0.3 nA) are plausible at celsius=35. A quantitative
+        #   F-I curve is OUT OF SCOPE: NEURON's stock hh applies a squid Q10
+        #   referenced to 6.3C, so at 35C the gating runs ~22x faster, making
+        #   the cell type-II (finite-frequency onset) and confining repetitive
+        #   firing to a ~350-600 Hz band (the Zemel 2021 burst range this model
+        #   does NOT claim to reproduce). Density tuning sets rheobase and
+        #   amplitude but cannot change the gating timescale or excitability
+        #   class, so no stock-hh density set yields a plausible tens-of-Hz F-I.
+        #   We retain hh as a spike generator without claiming F-I realism, and
+        #   read out the Phase 4 placement sweep at the SUBTHRESHOLD level
+        #   (variance of somatic depolarisation under matched noisy LMAN drive
+        #   across inhibition placements), which is where the shunting mechanism
+        #   acts. Spike-timing output (for the later F3 vs Zemel/Olveczky
+        #   comparison) requires a realistic spike generator and is forward
+        #   dependency 4 below.
         self.soma.insert("hh")
         self.soma.cm = cm
         self.soma.Ra = ra
+        self.soma.gnabar_hh = gnabar
+        self.soma.gkbar_hh = gkbar
+        self.soma.gl_hh = gl_hh
+        self.soma.el_hh = el_hh
 
         # Dendrites: passive only.
         for dend in self._dends:
