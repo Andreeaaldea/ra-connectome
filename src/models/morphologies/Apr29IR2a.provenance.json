@@ -1,0 +1,23 @@
+{
+  "STAND_IN": true,
+  "stand_in_caveat": "EXPLICIT STAND-IN morphology pending real zebra finch RA projection-neuron reconstructions from this project (LICONN). This is NOT an RA PN and NOT a zebra finch neuron. It is a mouse striatal medium spiny neuron used only as a morphological analog: a large soma with multiple spine-studded basal dendrites and NO apical tuft (matching Zemel et al. 2021's description of RA PNs), with a whole-cell surface area compatible with the Zemel adult C_m target (~114 pF at cm = 1 uF/cm^2). Replace as soon as a project reconstruction exists.",
+  "selection_reason": "NeuroMorpho has no reconstructed zebra finch RA / arcopallium projection neuron. The only zebra finch reconstructions are HVC RA-projecting neurons (e.g. NB28 id 106240), which are axon-dominated skeletons with point somata (soma_Surface ~6-11 um^2) and are unusable for a somatic passive C_m/R_in fit. This neuron was chosen from the documented-reconstruction fallback as the closest area match to the ~11,400 um^2 (114 pF) target among non-tufted, multi-spiny-dendrite reconstructions.",
+  "source": "NeuroMorpho.org",
+  "neuron_name": "Apr29IR2a",
+  "neuron_id": 101638,
+  "archive": "Luebke",
+  "download_url": "https://neuromorpho.org/dableFiles/luebke/CNG version/Apr29IR2a.CNG.swc",
+  "retrieved": "2026-06-20",
+  "species": "mouse",
+  "strain": "C57BL/6J",
+  "brain_region": ["basal ganglia", "striatum"],
+  "cell_type": ["principal cell", "medium spiny", "D1-type dopamine receptor-expressing"],
+  "reference_pmid": "30118496",
+  "reference_doi": "10.1371/journal.pone.0200626",
+  "neuromorpho_surface_um2": 10234.0,
+  "neuromorpho_surface_note": "NeuroMorpho-reported standardized surface; the authoritative whole-cell area used for C_m is recomputed in NEURON after import (see ra_pn_phase1.py).",
+  "swc_structure": {"soma_points": 12, "basal_dendrite_points_type3": 2005, "axon_points_type2": 0, "apical_points_type4": 0},
+  "morphology_match_to_zemel_RA_PN": "large soma + multiple spiny basal dendrites + NO apical tuft",
+  "soma_replacement": "STEP 2.0: the MSN dendritic scaffold is kept, but the SWC soma (mouse MSN ~8 um, soma_Surface ~313 um^2, an unreliable tiny current sink) is replaced at load time with a stylised L=diam=20 um cylinder (~1257 um^2) to match the large RA PN soma size and bring whole-cell C_m onto the Zemel adult target (~116 pF). The 20 um value is APPROXIMATE (GAP): RA PN somata are described as large but the exact diameter is unmeasured here. Dendrites are unchanged. Implemented in ra_pn_phase1.RAPNPhase1._stylise_soma.",
+  "swc_normalization": "CRLF/CR line terminators stripped to LF on download; coordinates unchanged."
+}

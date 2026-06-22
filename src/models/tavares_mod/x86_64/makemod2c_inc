@@ -1,0 +1,64 @@
+Golgi_NaR.cpp: ../Golgi_NaR.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "Golgi_NaR.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./Golgi_NaR.o: Golgi_NaR.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+Ih.cpp: ../Ih.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "Ih.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./Ih.o: Ih.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+Kv1.cpp: ../Kv1.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "Kv1.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./Kv1.o: Kv1.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+NaTa_t.cpp: ../NaTa_t.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "NaTa_t.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./NaTa_t.o: NaTa_t.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+kv31.cpp: ../kv31.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "kv31.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./kv31.o: kv31.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+leak.cpp: ../leak.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "leak.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./leak.o: leak.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+na_resurgent.cpp: ../na_resurgent.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "na_resurgent.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./na_resurgent.o: na_resurgent.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
+nat.cpp: ../nat.mod $(NOCMODL)
+	@printf " -> $(C_GREEN)NMODL$(C_RESET) $<\\n"
+	(cd "..";  MODLUNIT=$(NRNUNITS) $(NOCMODL) "nat.mod"  -o "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64" )
+
+./nat.o: nat.cpp
+	@printf " -> $(C_GREEN)Compiling$(C_RESET) /home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<\\n"
+	$(CXXCOMPILE) -I".." $(INCLUDES) -fPIC -c "/home/amaldea/code/ra-connectome/src/models/tavares_mod/x86_64/$<" -o $@
+
