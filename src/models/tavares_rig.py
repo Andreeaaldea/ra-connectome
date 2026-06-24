@@ -71,27 +71,48 @@ ENA_MV = 68.0    # was 66.5
 EK_MV = -105.0   # was -90 (Table S4 / corrected E_K)
 
 
-def build_cell() -> "h.Section":
-    """One cylinder: diam 60 um, L 30 um, cm 1 uF/cm2, nseg 1, celsius 40 C."""
+def build_cell(
+    na_mech: str = "NaTa_t",
+    soma_diam: float = 60.0,
+    soma_L: float = 30.0,
+) -> "h.Section":
+    """One cylinder, cm 1 uF/cm2, nseg 1, celsius 40 C.
+
+    Geometry selector (`soma_diam`, `soma_L`): defaults reproduce the original
+    60x30 um cylinder (lateral area ~5654.9 um^2 -> ~56.5 pF at cm=1) byte-for-byte.
+    Pass a larger geometry to size the compartment by AREA (cm stays 1.0; no
+    F-correction). Because the compartment is isopotential and every channel is a
+    per-area density, area only rescales absolute C and absolute currents -- the
+    intrinsic voltage dynamics are unchanged.
+
+    `na_mech` selects the transient-Na mechanism at IDENTICAL per-area gbar 0.07:
+      - "NaTa_t": Hay 2011 (gbar RANGE `gNaTa_tbar`); native qt = 2.3^((34-21)/10)
+        ~ 2.99 (CONSTANT 34 C reference, not celsius-dependent) -- unchanged.
+      - "nat": table-reconstructed Tavares Eq-10 transient Na (gbar RANGE `gbar`);
+        steady-state inactivation V-half ~-40 mV vs NaTa_t ~-66 mV.
+    NO other density or reversal changes between the two variants.
+    """
+    if na_mech not in ("NaTa_t", "nat"):
+        raise ValueError(f"na_mech must be 'NaTa_t' or 'nat', got {na_mech!r}")
     h.celsius = 40.0
     soma = h.Section(name="tavares_soma")
-    soma.diam = 60.0
-    soma.L = 30.0
+    soma.diam = soma_diam
+    soma.L = soma_L
     soma.cm = 1.0
     soma.Ra = 150.0  # irrelevant for a single isopotential compartment
     soma.nseg = 1
 
-    # Transient Na is now the Hay 2011 NaTa_t (the model Tavares adapted),
-    # REPLACING the table-reconstructed `nat` (nat.mod kept on disk but not
-    # inserted). NaTa_t keeps its NATIVE qt = 2.3^((34-21)/10) ~ 2.99 (a CONSTANT
-    # 34 C reference, not celsius-dependent) -- unchanged per instruction.
     # Now with the staged Kv1 (low-threshold K) and Ih (HCN) inserted.
-    for mech in ("NaTa_t", "kv31", "na_resurgent", "leak", "Kv1", "Ih"):
+    for mech in (na_mech, "kv31", "na_resurgent", "leak", "Kv1", "Ih"):
         soma.insert(mech)
     soma.ena = ENA_MV
     soma.ek = EK_MV
     for seg in soma:
-        seg.NaTa_t.gNaTa_tbar = 0.07
+        # transient-Na gbar: NaTa_t -> gNaTa_tbar, nat -> gbar (both 0.07 S/cm2)
+        if na_mech == "NaTa_t":
+            seg.NaTa_t.gNaTa_tbar = 0.07
+        else:
+            seg.nat.gbar = 0.07
         seg.kv31.gbar = 0.2
         seg.na_resurgent.gnabar = 0.0022
         seg.Kv1.gbar = 0.01           # Table S4
@@ -170,10 +191,18 @@ def _parks_at_minus40(t: np.ndarray, v: np.ndarray, window_ms: float = 100.0) ->
 
 
 # ----------------------------------------------------------------- protocols
-def run_protocol(amp_nA: float, settle_ms: float, record_ms: float, dt_ms: float = 0.005):
+def run_protocol(
+    amp_nA: float,
+    settle_ms: float,
+    record_ms: float,
+    dt_ms: float = 0.005,
+    na_mech: str = "NaTa_t",
+    soma_diam: float = 60.0,
+    soma_L: float = 30.0,
+):
     """finitialize at -70, settle `settle_ms` at 0 nA, then hold `amp_nA` for
     `record_ms`. Returns (t, v) of the recorded (post-settle) window only."""
-    soma = build_cell()
+    soma = build_cell(na_mech=na_mech, soma_diam=soma_diam, soma_L=soma_L)
     ic = h.IClamp(soma(0.5))
     ic.delay = settle_ms
     ic.dur = record_ms
