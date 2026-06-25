@@ -232,99 +232,216 @@ op_inset = op_readout["per_cmd"][INSET_TC]
 qband_jits = [QBAND[q]["mean_jit"] for q in Q10_BAND]
 
 # ===================================================================== FIGURE
+# PLOTTING ONLY. Binds the script's already-computed arrays into panels; no
+# simulation, parameter, or numeric metric is recomputed or altered here.
 import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
-fig = plt.figure(figsize=(12, 9))
-gs = fig.add_gridspec(2, 2, height_ratios=[1.25, 1.0], hspace=0.42, wspace=0.28)
+# --- display-only bindings to existing computed values (no recompute) ---
+BURST_TIMES = HVC_BURST_TIMES_MS
+raster_spike_times = op_readout["trials"]
+REL, SPB, JIT = op_readout["mean_rel"], op_readout["mean_spb"], op_readout["mean_jit"]
+zoom_spike_times = [
+    spk[(spk > INSET_TC) & (spk <= INSET_TC + BURST_WIN_MS)] - INSET_TC
+    for spk in op_readout["trials"]
+]
+ZOOM_SD = op_inset["jit"]
+J = np.array([[GRID[(g, rt)]["mean_jit"] for rt in RATE_LIST] for g in GMAX_LIST])
+qual = np.array([
+    [GRID[(g, rt)]["mean_rel"] >= 0.9 and GRID[(g, rt)]["inter_mean"] <= 4.0
+     for rt in RATE_LIST]
+    for g in GMAX_LIST
+])
+q10 = Q10_BAND
+jit_q10 = qband_jits
+tau2 = [tau_eff(q)[1] for q in Q10_BAND]
 
-# ----- Panel A: operating-point raster -----
-axA = fig.add_subplot(gs[0, :])
-for tc in HVC_BURST_TIMES_MS:
-    axA.axvline(tc, color="0.86", lw=1, zorder=0)
-for ti, spk in enumerate(op_readout["trials"]):
-    axA.plot(spk, np.full_like(spk, ti + 1), "|", color="k", markersize=11, mew=1.3)
-axA.set(xlim=(0, MOTIF_MS), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)",
-        ylabel="trial", yticks=range(1, N_TRIALS + 1))
-axA.set_title(f"A  Operating point: LMAN gmax {OP_GMAX} nS, rate {OP_RATE} Hz, Q10 {Q10_OP}",
-              loc="left", fontweight="bold")
-axA.text(0.985, 0.04,
-         f"reliability {op_readout['mean_rel']:.2f} | spikes/burst {op_readout['mean_spb']:.2f} | "
-         f"onset jitter {op_readout['mean_jit']:.3f} ms\n"
-         f"HVC-only baseline jitter = {P0['mean_jit']:.3f} ms (deterministic)",
-         transform=axA.transAxes, ha="right", va="bottom", fontsize=8,
-         bbox=dict(boxstyle="round", fc="white", ec="0.7"))
-axA.spines[["top", "right"]].set_visible(False)
+fig = plt.figure(figsize=(13, 8))
+gs = fig.add_gridspec(2, 6, height_ratios=[1, 1], hspace=0.45, wspace=1.5,
+                      left=0.07, right=0.95, top=0.84, bottom=0.11)
+axR = fig.add_subplot(gs[0, 0:4])
+axZ = fig.add_subplot(gs[0, 4:6])
+axH = fig.add_subplot(gs[1, 0:3])
+axQ = fig.add_subplot(gs[1, 3:6])
 
-# inset: zoom on one burst across trials
-axI = axA.inset_axes([0.62, 0.55, 0.34, 0.40])
-for tc in [INSET_TC]:
-    for ti, spk in enumerate(op_readout["trials"]):
-        w = spk[(spk > tc) & (spk <= tc + BURST_WIN_MS)]
-        axI.plot(w - tc, np.full_like(w, ti + 1), "|", color="C0", markersize=9, mew=1.2)
-axI.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
-axI.set_title(f"burst @ {INSET_TC} ms  (onset SD {op_inset['jit']:.3f} ms)", fontsize=8)
-axI.tick_params(labelsize=7)
+# Panel A raster
+for tc in BURST_TIMES:
+    axR.axvline(tc, color="0.85", lw=1, zorder=0)
+for tr, sp in enumerate(raster_spike_times):
+    axR.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
+axR.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
+axR.set_yticks(range(1, N_TRIALS + 1))
+axR.set_title("A   Operating point: LMAN gmax 3.0 nS, rate 20 Hz, Q10 2.5",
+              loc="left", fontweight="bold", pad=24)
+axR.text(0, 1.025,
+         f"reliability {REL:.2f}  |  spikes/burst {SPB:.2f}  |  onset jitter {JIT:.3f} ms  "
+         f"|  HVC-only baseline 0.000 ms (deterministic)",
+         transform=axR.transAxes, fontsize=8.5, color="0.25")
 
-# ----- Panel B: jitter heatmap over gmax x rate -----
-axB = fig.add_subplot(gs[1, 0])
-M = np.array([[GRID[(g, rt)]["mean_jit"] for rt in RATE_LIST] for g in GMAX_LIST])
-im = axB.imshow(M, origin="lower", cmap="viridis", aspect="auto")
-axB.set_xticks(range(len(RATE_LIST))); axB.set_xticklabels(RATE_LIST)
-axB.set_yticks(range(len(GMAX_LIST))); axB.set_yticklabels([f"{g:.0f}" for g in GMAX_LIST])
-axB.set(xlabel="LMAN rate (Hz)", ylabel="LMAN gmax total (nS)")
-axB.set_title("B  onset jitter across LMAN drive", loc="left", fontweight="bold")
-for gi, g in enumerate(GMAX_LIST):
-    for ri, rt in enumerate(RATE_LIST):
-        val = M[gi, ri]
-        axB.text(ri, gi, f"{val:.2f}", ha="center", va="center",
-                 color="w" if val < M.max() * 0.6 else "k", fontsize=8)
-        if (g, rt) in qualifying:  # outline command-driven cells
-            axB.add_patch(Rectangle((ri - 0.5, gi - 0.5), 1, 1, fill=False,
-                                    edgecolor="red", lw=2.2, hatch="//"))
-# operating point star
-gi_op, ri_op = GMAX_LIST.index(OP_GMAX), RATE_LIST.index(OP_RATE)
-axB.plot(ri_op, gi_op, "*", color="gold", markersize=20, markeredgecolor="k", markeredgewidth=0.8)
-# adult LMAN scale line at gmax~5
-axB.axhline(GMAX_LIST.index(5.0), color="white", ls=":", lw=1.2)
-axB.text(len(RATE_LIST) - 0.5, GMAX_LIST.index(5.0) + 0.30, "data-derived adult LMAN scale",
-         ha="right", va="bottom", fontsize=7, color="white")
-fig.colorbar(im, ax=axB, label="onset jitter (ms)", fraction=0.046, pad=0.04)
+# Panel A burst-zoom (own panel, no overlap)
+for tr, sp in enumerate(zoom_spike_times):
+    axZ.plot(sp, np.full_like(sp, tr + 1), "|", color="C0", ms=7, mew=1.1)
+axZ.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
+axZ.set_yticks(range(1, N_TRIALS + 1))
+axZ.set_title(f"A (inset)   burst @ 290 ms, onset SD {ZOOM_SD:.3f} ms",
+              loc="left", fontsize=9, pad=24)
 
-# ----- Panel C: jitter vs Q10 at operating point -----
-axC = fig.add_subplot(gs[1, 1])
-axC.plot(Q10_BAND, qband_jits, "o-", color="C3", lw=1.6, markersize=8, zorder=3)
-axC.axhline(0.3, color="0.4", ls="--", lw=1.2)
-axC.text(Q10_BAND[0], 0.31, "adult target ~0.3 ms (Leonardo & Fee)", fontsize=7,
-         va="bottom", color="0.3")
-for q, j in zip(Q10_BAND, qband_jits):
-    _, t2 = tau_eff(q)
-    axC.annotate(f"tau2={t2:.0f} ms", (q, j), textcoords="offset points",
-                 xytext=(6, 8), fontsize=7)
-axC.set(xlabel="NMDA Q10", ylabel="onset jitter (ms)", xticks=Q10_BAND,
-        ylim=(0, max(max(qband_jits), 0.3) * 1.25))
-axC.set_title("C  jitter range across Q10 (operating point)", loc="left", fontweight="bold")
-axC.spines[["top", "right"]].set_visible(False)
+# Panel B heatmap
+im = axH.imshow(J, origin="lower", aspect="auto", cmap="viridis")
+axH.set_xticks(range(3))
+axH.set_xticklabels([5, 10, 20])
+axH.set_yticks(range(3))
+axH.set_yticklabels([1, 3, 5])
+axH.set(xlabel="LMAN rate (Hz)", ylabel="LMAN gmax total (nS)")
+axH.set_title("B   onset jitter across LMAN drive", loc="left", fontweight="bold", pad=24)
+vmid = 0.5 * (J.min() + J.max())
+for i in range(3):
+    for j in range(3):
+        ytxt = i - 0.30 if (i == 1 and j == 2) else i
+        axH.text(j, ytxt, f"{J[i, j]:.2f}", ha="center", va="center",
+                 color="white" if J[i, j] < vmid else "black", fontsize=9)
+        if qual[i, j]:
+            axH.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
+                                    edgecolor="red", lw=2.2))
+axH.plot(2, 1, marker="*", color="gold", ms=17, mec="k", mew=0.7)   # operating point g3/r20
+axH.axhline(2, color="white", ls=":", lw=1.3)
+axH.text(-0.45, 2.36, "data-derived adult LMAN scale (~5 nS)", fontsize=7.5, color="0.15")
+cb = fig.colorbar(im, ax=axH, fraction=0.046, pad=0.04)
+cb.set_label("onset jitter (ms)")
 
-# ----- figure title + honesty banner -----
+# Panel C
+axQ.plot(q10, jit_q10, "o-", color="crimson", ms=8)
+axQ.axhline(0.3, ls="--", color="0.4")
+axQ.text(1.05, 0.32, "adult target ~0.3 ms (Leonardo & Fee)", fontsize=8, color="0.4")
+for x, y, t in zip(q10, jit_q10, tau2):
+    axQ.annotate(f"tau2={int(round(t))} ms", (x, y), textcoords="offset points",
+                 xytext=(6, 7), fontsize=8)
+axQ.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)", ylim=(0, 0.82))
+axQ.set_title("C   jitter range across Q10 (operating point)",
+              loc="left", fontweight="bold", pad=24)
+
 fig.suptitle("Figure 5. Adult RAPN spike-timing: HVC command precision with bounded "
-             "LMAN-NMDA jitter", fontsize=13, fontweight="bold", y=0.985)
+             "LMAN-NMDA jitter", fontweight="bold", fontsize=12, y=0.95)
 banner = ("SYNTHETIC planning drive | adult reference, Reading-1 (HVC+LMAN, no inhibition) | "
           "LMAN gmax & rate & Q10 explored | counts = LICONN prior 20:1 | "
           "NMDA single-tau approx, room-temp ref 23C | morphology NMO_268433 (Zemel 2023), "
           "C_m 115.6 pF | not peer-reviewed model")
-fig.text(0.5, 0.005, banner, ha="center", va="bottom", fontsize=6.5,
-         bbox=dict(boxstyle="round", fc="#fff7e6", ec="0.6"))
+fig.text(0.5, 0.012, banner, ha="center", fontsize=6.5, color="0.4")
 
 out_pdf = os.path.join(_THIS_DIR, os.pardir, os.pardir, "docs", "figures", "figure5.pdf")
 out_png = os.path.join(_THIS_DIR, os.pardir, os.pardir, "docs", "figures", "figure5.png")
 out_pdf, out_png = os.path.abspath(out_pdf), os.path.abspath(out_png)
-fig.savefig(out_pdf, bbox_inches="tight")
-fig.savefig(out_png, dpi=150, bbox_inches="tight")
+fig.savefig(out_pdf)
+fig.savefig(out_png, dpi=150)
 plt.close(fig)
+
+# --- layout assertion: no two of the four panels overlap ---
+_panels = {"axR": axR, "axZ": axZ, "axH": axH, "axQ": axQ}
+_pos = {k: ax.get_position() for k, ax in _panels.items()}
+
+
+def _overlap(b1, b2):
+    return not (b1.x1 <= b2.x0 or b2.x1 <= b1.x0 or b1.y1 <= b2.y0 or b2.y1 <= b1.y0)
+
+
+_names = list(_panels)
+_clash = [(a, b) for i, a in enumerate(_names) for b in _names[i + 1:]
+          if _overlap(_pos[a], _pos[b])]
+print("\nLAYOUT bbox-overlap check: " + ("FAIL " + str(_clash) if _clash else "PASS (no overlaps)"))
+for k in _names:
+    p = _pos[k]
+    print(f"  {k}: [x0 {p.x0:.3f}, y0 {p.y0:.3f}, x1 {p.x1:.3f}, y1 {p.y1:.3f}]")
+
+# ============================================================ STANDALONE PANELS
+# PLOTTING ONLY. Each Figure-5 plot re-emitted as its own figure (pdf + png),
+# reusing the same already-computed arrays. No simulation/metric is recomputed.
+_FIGDIR = os.path.abspath(os.path.join(_THIS_DIR, os.pardir, os.pardir, "docs", "figures"))
+
+
+def _save_panel(figure, stem):
+    figure.text(0.5, 0.005, banner, ha="center", fontsize=5.5, color="0.4")
+    pdf = os.path.join(_FIGDIR, stem + ".pdf")
+    png = os.path.join(_FIGDIR, stem + ".png")
+    figure.savefig(pdf, bbox_inches="tight")
+    figure.savefig(png, dpi=150, bbox_inches="tight")
+    plt.close(figure)
+    print(f"  saved: {pdf}")
+    print(f"  saved: {png}")
+
+
+print("\nstandalone panels:")
+
+# (1) operating-point raster
+figA = plt.figure(figsize=(9, 4))
+axA1 = figA.add_subplot(111)
+for tc in BURST_TIMES:
+    axA1.axvline(tc, color="0.85", lw=1, zorder=0)
+for tr, sp in enumerate(raster_spike_times):
+    axA1.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
+axA1.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
+axA1.set_yticks(range(1, N_TRIALS + 1))
+axA1.set_title("Operating-point raster: LMAN gmax 3.0 nS, rate 20 Hz, Q10 2.5",
+               fontweight="bold")
+axA1.text(0, 1.02,
+          f"reliability {REL:.2f} | spikes/burst {SPB:.2f} | onset jitter {JIT:.3f} ms "
+          f"| HVC-only baseline 0.000 ms (deterministic)",
+          transform=axA1.transAxes, fontsize=8, color="0.25")
+axA1.spines[["top", "right"]].set_visible(False)
+_save_panel(figA, "figure5_raster")
+
+# (2) burst-zoom @ 290 ms
+figZ = plt.figure(figsize=(5, 4))
+axZ1 = figZ.add_subplot(111)
+for tr, sp in enumerate(zoom_spike_times):
+    axZ1.plot(sp, np.full_like(sp, tr + 1), "|", color="C0", ms=7, mew=1.1)
+axZ1.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
+axZ1.set_yticks(range(1, N_TRIALS + 1))
+axZ1.set_title(f"Burst @ 290 ms across trials (onset SD {ZOOM_SD:.3f} ms)", fontweight="bold")
+axZ1.spines[["top", "right"]].set_visible(False)
+_save_panel(figZ, "figure5_burst_zoom")
+
+# (3) onset-jitter heatmap (gmax x rate)
+figH = plt.figure(figsize=(6, 5))
+axH1 = figH.add_subplot(111)
+imH = axH1.imshow(J, origin="lower", aspect="auto", cmap="viridis")
+axH1.set_xticks(range(3))
+axH1.set_xticklabels([5, 10, 20])
+axH1.set_yticks(range(3))
+axH1.set_yticklabels([1, 3, 5])
+axH1.set(xlabel="LMAN rate (Hz)", ylabel="LMAN gmax total (nS)")
+axH1.set_title("Onset jitter across LMAN drive", fontweight="bold")
+_vmid = 0.5 * (J.min() + J.max())
+for i in range(3):
+    for j in range(3):
+        ytxt = i - 0.30 if (i == 1 and j == 2) else i
+        axH1.text(j, ytxt, f"{J[i, j]:.2f}", ha="center", va="center",
+                  color="white" if J[i, j] < _vmid else "black", fontsize=9)
+        if qual[i, j]:
+            axH1.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
+                                     edgecolor="red", lw=2.2))
+axH1.plot(2, 1, marker="*", color="gold", ms=17, mec="k", mew=0.7)
+axH1.axhline(2, color="white", ls=":", lw=1.3)
+axH1.text(-0.45, 2.36, "data-derived adult LMAN scale (~5 nS)", fontsize=7.5, color="0.15")
+_cbH = figH.colorbar(imH, ax=axH1, fraction=0.046, pad=0.04)
+_cbH.set_label("onset jitter (ms)")
+_save_panel(figH, "figure5_jitter_heatmap")
+
+# (4) jitter vs Q10
+figQ = plt.figure(figsize=(6, 4.5))
+axQ1 = figQ.add_subplot(111)
+axQ1.plot(q10, jit_q10, "o-", color="crimson", ms=8)
+axQ1.axhline(0.3, ls="--", color="0.4")
+axQ1.text(1.05, 0.32, "adult target ~0.3 ms (Leonardo & Fee)", fontsize=8, color="0.4")
+for x, y, t in zip(q10, jit_q10, tau2):
+    axQ1.annotate(f"tau2={int(round(t))} ms", (x, y), textcoords="offset points",
+                  xytext=(6, 7), fontsize=8)
+axQ1.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)", ylim=(0, 0.82))
+axQ1.set_title("Jitter range across Q10 (operating point)", fontweight="bold")
+axQ1.spines[["top", "right"]].set_visible(False)
+_save_panel(figQ, "figure5_q10")
 
 # ===================================================================== CAPTION STATS
 qmin, qmax = min(qband_jits), max(qband_jits)
