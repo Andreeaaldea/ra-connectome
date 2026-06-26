@@ -59,11 +59,14 @@ BURST_WIN_MS = 25.0
 
 Q10_REF_C, TEMP_C = 23.0, 40.0
 Q10_OP = 2.5                                 # operating-point Q10
-GMAX_LIST = [1.0, 3.0, 5.0]                  # 5.0 nS ~ data-derived adult LMAN scale
-RATE_LIST = [5, 10, 20]
+GMAX_LIST = [1.0, 3.0, 5.0, 7.0, 10.0]       # extended; ~5 nS SF-derived, ~9.5 nS MAX-derived
+RATE_LIST = [5, 10, 21, 35]                   # 10=rest, 21=directed, 35=undirected (Kao 2008;
+#                                              Leonardo 2004); 5 = sub-physiological low anchor
+RATE_DIRECTED = 21                            # directed-singing operating-point rate
 Q10_BAND = [1.0, 2.0, 3.0]
-OP_GMAX, OP_RATE = 3.0, 20                    # operating point
+CONV_LIST = [2, 3, 4]                         # LMAN convergence: independent inputs (axons)
 INSET_TC = 290                               # burst zoomed in panel A inset
+# OP_GMAX / OP_RATE are assigned AFTER the B-grid by the operating-point rule.
 
 
 def q10_factor(q10):
@@ -96,13 +99,13 @@ def lman_poisson_times(seed, rate_hz):
     return np.array(out)
 
 
-def build_population(soma, tau1_eff, tau2_eff):
+def build_population(soma, tau1_eff, tau2_eff, n_lman):
     hvc = []
     for _ in range(N_HVC):
         s = h.Exp2Syn(soma(0.5)); s.tau1 = HVC_TAU1; s.tau2 = HVC_TAU2; s.e = HVC_E
         hvc.append(s)
     lman = []
-    for _ in range(N_LMAN):
+    for _ in range(n_lman):
         s = h.NMDA(soma(0.5))
         s.tau1 = tau1_eff; s.tau2 = tau2_eff; s.e = LMAN_E; s.mg = LMAN_MG
         lman.append(s)
@@ -120,15 +123,18 @@ def detect_spikes(t, v, level=-10.0, refr_ms=1.0):
     return np.array(times)
 
 
-def run_trial(trial_idx, w_lman_us, rate_hz, q10, drive_lman):
+def run_trial(trial_idx, total_gmax_ns, rate_hz, q10, drive_lman, n_lman=N_LMAN):
     tau1_eff, tau2_eff = tau_eff(q10)
     soma = rig.build_cell(na_mech="nat", soma_diam=RA1_DIAM, soma_L=RA1_L)
-    hvc, lman = build_population(soma, tau1_eff, tau2_eff)
+    hvc, lman = build_population(soma, tau1_eff, tau2_eff, n_lman)
     bias = h.IClamp(soma(0.5)); bias.delay = 0.0; bias.dur = SETTLE_MS + MOTIF_MS; bias.amp = HOLD_NA
     keep = [soma, hvc, lman, bias]
     hvc_ncs = [h.NetCon(None, s) for s in hvc]
     for nc in hvc_ncs:
         nc.delay = 0.0; nc.weight[0] = W_HVC_US
+    # LMAN convergence: n_lman independent inputs, each carrying total_gmax/n_lman,
+    # firing at the per-axon rate with its own seed (seed scheme unchanged).
+    w_lman_us = (total_gmax_ns / n_lman) * 1e-3
     lman_ncs, levs = [], []
     for si, s in enumerate(lman):
         seed = BASE_SEED + trial_idx * 10 + si
@@ -197,39 +203,127 @@ P0 = per_burst_readout([run_trial(ti, 0.0, 20, Q10_OP, drive_lman=False) for ti 
 print(f"    reliability {P0['mean_rel']:.2f} | onset jitter {P0['mean_jit']:.3f} ms | "
       f"spk/burst {P0['mean_spb']:.2f} | inter-burst {P0['inter_mean']:.2f}/trial")
 
-# (b) gmax x rate grid at Q10_OP
-print("\n(b) gmax x rate grid @ Q10=2.5  [jitter(ms) | reliab | inter-burst/trial]")
+# (b) gmax x rate grid at Q10_OP, convergence N=2
+print("\n(b) gmax x rate grid @ Q10=2.5, N=2 inputs  [jitter(ms) | reliab | inter-burst/trial]")
 GRID = {}
-op_readout = None
 for gmax in GMAX_LIST:
-    w_us = (gmax / N_LMAN) * 1e-3
     cells = []
     for rate in RATE_LIST:
-        r = per_burst_readout([run_trial(ti, w_us, rate, Q10_OP, True) for ti in range(N_TRIALS)])
+        r = per_burst_readout(
+            [run_trial(ti, gmax, rate, Q10_OP, True, n_lman=N_LMAN) for ti in range(N_TRIALS)]
+        )
         GRID[(gmax, rate)] = r
         cells.append(f"r{rate}: {r['mean_jit']:.3f}|{r['mean_rel']:.2f}|{r['inter_mean']:.2f}")
-        if gmax == OP_GMAX and rate == OP_RATE:
-            op_readout = r
-    print(f"    gmax {gmax:>4} nS  " + "   ".join(cells))
+    print(f"    gmax {gmax:>5} nS  " + "   ".join(cells))
 
-# (c) operating point across Q10 band
-print("\n(c) operating point g3.0/r20 across Q10 band")
-w_op = (OP_GMAX / N_LMAN) * 1e-3
-QBAND = {}
+# explicit 5x4 arrays (rows = GMAX_LIST, cols = RATE_LIST)
+J = np.array([[GRID[(g, rt)]["mean_jit"] for rt in RATE_LIST] for g in GMAX_LIST])
+INTER = np.array([[GRID[(g, rt)]["inter_mean"] for rt in RATE_LIST] for g in GMAX_LIST])
+qual = np.array([[GRID[(g, rt)]["mean_rel"] >= 0.9 and GRID[(g, rt)]["inter_mean"] <= 4.0
+                  for rt in RATE_LIST] for g in GMAX_LIST])
+
+
+def _print_grid(name, arr, fmt):
+    print(f"\n  {name} (rows gmax {GMAX_LIST}, cols rate {RATE_LIST}):")
+    for gi, g in enumerate(GMAX_LIST):
+        print(f"    {g:>5} nS  " + "  ".join(fmt(arr[gi, j]) for j in range(len(RATE_LIST))))
+
+
+_print_grid("onset jitter (ms)", J, lambda x: f"{x:7.3f}")
+_print_grid("inter-burst spikes/trial", INTER, lambda x: f"{x:7.2f}")
+print("\n  command-driven mask (reliab>=0.9 AND inter-burst<=4):")
+for gi, g in enumerate(GMAX_LIST):
+    print(f"    {g:>5} nS  "
+          + "  ".join(("  yes" if qual[gi, j] else "   . ") for j in range(len(RATE_LIST))))
+
+command_driven = [(g, rt) for (g, rt), r in GRID.items()
+                  if r["mean_rel"] >= 0.9 and r["inter_mean"] <= 4.0]
+if not command_driven:
+    raise SystemExit("STOP: no command-driven grid point (reliab>=0.9 AND inter-burst<=4).")
+
+
+def _driven_rates(g):
+    return [rt for rt in RATE_LIST if (g, rt) in command_driven]
+
+
+def _driven_gmax(rate):
+    return [g for g in GMAX_LIST if (g, rate) in command_driven]
+
+
+# operating-point rule (biologically anchored): directed singing = 21 Hz, take the
+# LARGEST command-driven gmax at 21 Hz; if none, fall back to the next-lower rate.
+_directed_gmax = _driven_gmax(RATE_DIRECTED)
+if _directed_gmax:
+    OP_GMAX, OP_RATE = max(_directed_gmax), RATE_DIRECTED
+    OP_STATE = "directed singing"
+    print(f"\n  OPERATING POINT (directed singing @ {RATE_DIRECTED} Hz, largest "
+          f"command-driven gmax): gmax {OP_GMAX} nS, rate {OP_RATE} Hz")
+else:
+    OP_GMAX = OP_RATE = None
+    for _rt in sorted([r for r in RATE_LIST if r < RATE_DIRECTED], reverse=True):
+        _cand = _driven_gmax(_rt)
+        if _cand:
+            OP_GMAX, OP_RATE = max(_cand), _rt
+            break
+    if OP_GMAX is None:
+        raise SystemExit("STOP: no command-driven point at 21 Hz or any lower rate.")
+    OP_STATE = f"fallback {OP_RATE} Hz"
+    print(f"\n  OPERATING POINT FALLBACK: no command-driven gmax at {RATE_DIRECTED} Hz; "
+          f"using largest command-driven gmax at next-lower rate -> "
+          f"gmax {OP_GMAX} nS, rate {OP_RATE} Hz")
+op_readout = GRID[(OP_GMAX, OP_RATE)]
+
+print("\n  BEHAVIOURAL-STATE BOUNDARY:")
+for _rt, _lbl in [(10, "rest"), (21, "directed"), (35, "undirected")]:
+    print(f"    {_rt:>2} Hz ({_lbl:<10}): command-driven gmax = {_driven_gmax(_rt)} nS")
+print(f"    SF est  5 nS: command-driven at rates {_driven_rates(5.0)} Hz")
+print(f"    MAX est ~9.5 nS (bracket 7 & 10 nS): 7 nS at {_driven_rates(7.0)} Hz, "
+      f"10 nS at {_driven_rates(10.0)} Hz")
+for _g, _name in [(5.0, "SF ~5 nS"), (7.0, "MAX-low 7 nS"), (10.0, "MAX-high 10 nS")]:
+    _dir_ok = (_g, 21) in command_driven
+    _und_ok = (_g, 35) in command_driven
+    _between = _dir_ok and not _und_ok
+    print(f"    {_name:<13}: directed(21) {'OK' if _dir_ok else 'contaminated'}, "
+          f"undirected(35) {'OK' if _und_ok else 'contaminated'}  -> "
+          f"boundary between directed & undirected: {_between}")
+
+# (c) Q10 line at the operating point (convergence N=2)
+print("\n(c) Q10 line at operating point  [jitter | inter-burst | tau2_eff]")
+QLINE = {}
 for q in Q10_BAND:
-    r = per_burst_readout([run_trial(ti, w_op, OP_RATE, q, True) for ti in range(N_TRIALS)])
-    QBAND[q] = r
+    QLINE[q] = per_burst_readout(
+        [run_trial(ti, OP_GMAX, OP_RATE, q, True, n_lman=N_LMAN) for ti in range(N_TRIALS)]
+    )
     _, t2 = tau_eff(q)
-    print(f"    Q10={q:.1f} (tau2_eff {t2:.2f} ms): onset jitter {r['mean_jit']:.3f} ms | "
-          f"reliab {r['mean_rel']:.2f} | inter-burst {r['inter_mean']:.2f}")
+    print(f"    Q10={q:.1f}: jitter {QLINE[q]['mean_jit']:.3f} ms | "
+          f"inter-burst {QLINE[q]['inter_mean']:.2f} | tau2_eff {t2:.2f} ms")
+jitter_q10 = [QLINE[q]["mean_jit"] for q in Q10_BAND]
+interburst_q10 = [QLINE[q]["inter_mean"] for q in Q10_BAND]
+tau2_q10 = [tau_eff(q)[1] for q in Q10_BAND]
 
-# command-driven qualifying grid points (reliab>=0.9 AND inter<=4)
-qualifying = [(g, rt) for (g, rt), r in GRID.items()
-             if r["mean_rel"] >= 0.9 and r["inter_mean"] <= 4.0]
+# (d) convergence line at the operating point (Q10=2.5; total gmax & per-axon rate fixed)
+print("\n(d) convergence line at operating point, Q10=2.5  [jitter | inter-burst]")
+CLINE = {}
+for n in CONV_LIST:
+    CLINE[n] = per_burst_readout(
+        [run_trial(ti, OP_GMAX, OP_RATE, Q10_OP, True, n_lman=n) for ti in range(N_TRIALS)]
+    )
+    print(f"    N={n} inputs: jitter {CLINE[n]['mean_jit']:.3f} ms | "
+          f"inter-burst {CLINE[n]['inter_mean']:.2f}")
+jitter_conv = [CLINE[n]["mean_jit"] for n in CONV_LIST]
+interburst_conv = [CLINE[n]["inter_mean"] for n in CONV_LIST]
 
-# operating-point inset burst stats (t_c = 290)
-op_inset = op_readout["per_cmd"][INSET_TC]
-qband_jits = [QBAND[q]["mean_jit"] for q in Q10_BAND]
+# ---- display-only bindings to existing computed values (no recompute) ----
+BURST_TIMES = HVC_BURST_TIMES_MS
+raster_spike_times = op_readout["trials"]
+REL, SPB, JIT = op_readout["mean_rel"], op_readout["mean_spb"], op_readout["mean_jit"]
+zoom_spike_times = [
+    spk[(spk > INSET_TC) & (spk <= INSET_TC + BURST_WIN_MS)] - INSET_TC
+    for spk in op_readout["trials"]
+]
+ZOOM_SD = op_readout["per_cmd"][INSET_TC]["jit"]
+OP_ROW = GMAX_LIST.index(OP_GMAX)
+OP_COL = RATE_LIST.index(OP_RATE)
 
 # ===================================================================== FIGURE
 # PLOTTING ONLY. Binds the script's already-computed arrays into panels; no
@@ -240,96 +334,98 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
-# --- display-only bindings to existing computed values (no recompute) ---
-BURST_TIMES = HVC_BURST_TIMES_MS
-raster_spike_times = op_readout["trials"]
-REL, SPB, JIT = op_readout["mean_rel"], op_readout["mean_spb"], op_readout["mean_jit"]
-zoom_spike_times = [
-    spk[(spk > INSET_TC) & (spk <= INSET_TC + BURST_WIN_MS)] - INSET_TC
-    for spk in op_readout["trials"]
-]
-ZOOM_SD = op_inset["jit"]
-J = np.array([[GRID[(g, rt)]["mean_jit"] for rt in RATE_LIST] for g in GMAX_LIST])
-qual = np.array([
-    [GRID[(g, rt)]["mean_rel"] >= 0.9 and GRID[(g, rt)]["inter_mean"] <= 4.0
-     for rt in RATE_LIST]
-    for g in GMAX_LIST
-])
-q10 = Q10_BAND
-jit_q10 = qband_jits
-tau2 = [tau_eff(q)[1] for q in Q10_BAND]
+# (BURST_TIMES, raster_spike_times, REL/SPB/JIT, zoom_spike_times, ZOOM_SD, J, qual,
+#  jitter_q10/tau2_q10, jitter_conv/interburst_conv, OP_ROW/OP_COL are bound in COMPUTE.)
 
-fig = plt.figure(figsize=(13, 8))
-gs = fig.add_gridspec(2, 6, height_ratios=[1, 1], hspace=0.45, wspace=1.5,
-                      left=0.07, right=0.95, top=0.84, bottom=0.11)
+fig = plt.figure(figsize=(14, 8.6))
+gs = fig.add_gridspec(2, 6, height_ratios=[1.0, 1.05], hspace=0.5, wspace=1.7,
+                      left=0.06, right=0.95, top=0.85, bottom=0.10)
 axR = fig.add_subplot(gs[0, 0:4])
 axZ = fig.add_subplot(gs[0, 4:6])
-axH = fig.add_subplot(gs[1, 0:3])
-axQ = fig.add_subplot(gs[1, 3:6])
+axH = fig.add_subplot(gs[1, 0:2])
+axQ = fig.add_subplot(gs[1, 2:4])
+axN = fig.add_subplot(gs[1, 4:6])
 
-# Panel A raster
+# A raster (operating point)
 for tc in BURST_TIMES:
     axR.axvline(tc, color="0.85", lw=1, zorder=0)
 for tr, sp in enumerate(raster_spike_times):
     axR.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
 axR.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
 axR.set_yticks(range(1, N_TRIALS + 1))
-axR.set_title("A   Operating point: LMAN gmax 3.0 nS, rate 20 Hz, Q10 2.5",
-              loc="left", fontweight="bold", pad=24)
+axR.set_title(f"A   Operating point = {OP_STATE}: LMAN {OP_GMAX} nS, {OP_RATE} Hz, "
+              f"2 inputs, Q10 2.5", loc="left", fontweight="bold", pad=24)
 axR.text(0, 1.025,
          f"reliability {REL:.2f}  |  spikes/burst {SPB:.2f}  |  onset jitter {JIT:.3f} ms  "
          f"|  HVC-only baseline 0.000 ms (deterministic)",
          transform=axR.transAxes, fontsize=8.5, color="0.25")
 
-# Panel A burst-zoom (own panel, no overlap)
+# A zoom
 for tr, sp in enumerate(zoom_spike_times):
     axZ.plot(sp, np.full_like(sp, tr + 1), "|", color="C0", ms=7, mew=1.1)
 axZ.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
 axZ.set_yticks(range(1, N_TRIALS + 1))
-axZ.set_title(f"A (inset)   burst @ 290 ms, onset SD {ZOOM_SD:.3f} ms",
-              loc="left", fontsize=9, pad=24)
+axZ.set_title("A (inset)   burst @ 290 ms", loc="left", fontsize=9, pad=24)
 
-# Panel B heatmap
+# B heatmap (J = 5x4 jitter grid; qual = command-driven mask)
 im = axH.imshow(J, origin="lower", aspect="auto", cmap="viridis")
-axH.set_xticks(range(3))
-axH.set_xticklabels([5, 10, 20])
-axH.set_yticks(range(3))
-axH.set_yticklabels([1, 3, 5])
-axH.set(xlabel="LMAN rate (Hz)", ylabel="LMAN gmax total (nS)")
-axH.set_title("B   onset jitter across LMAN drive", loc="left", fontweight="bold", pad=24)
-vmid = 0.5 * (J.min() + J.max())
-for i in range(3):
-    for j in range(3):
-        ytxt = i - 0.30 if (i == 1 and j == 2) else i
-        axH.text(j, ytxt, f"{J[i, j]:.2f}", ha="center", va="center",
-                 color="white" if J[i, j] < vmid else "black", fontsize=9)
+axH.set_xticks(range(4))
+axH.set_xticklabels(["5", "10\n(rest)", "21\n(directed)", "35\n(undirected)"], fontsize=7.5)
+axH.set_yticks(range(5))
+axH.set_yticklabels([1, 3, 5, 7, 10])
+axH.set_xlabel("LMAN rate (Hz)  ->  behavioural state")
+axH.set_ylabel("LMAN gmax total (nS)")
+axH.set_title("B   onset jitter; command-driven region outlined",
+              loc="left", fontweight="bold", pad=24)
+vmid = 0.5 * (np.nanmin(J) + np.nanmax(J))
+for i in range(5):
+    for j in range(4):
+        axH.text(j, i, f"{J[i, j]:.2f}", ha="center", va="center",
+                 color="white" if J[i, j] < vmid else "black", fontsize=7.5)
         if qual[i, j]:
             axH.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
-                                    edgecolor="red", lw=2.2))
-axH.plot(2, 1, marker="*", color="gold", ms=17, mec="k", mew=0.7)   # operating point g3/r20
-axH.axhline(2, color="white", ls=":", lw=1.3)
-axH.text(-0.45, 2.36, "data-derived adult LMAN scale (~5 nS)", fontsize=7.5, color="0.15")
-cb = fig.colorbar(im, ax=axH, fraction=0.046, pad=0.04)
+                                    edgecolor="red", lw=2.0))
+axH.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=16, mec="k", mew=0.7)
+axH.axhline(2, color="white", ls=":", lw=1.1)
+axH.text(3.55, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
+y95 = 3 + (9.5 - 7) / (10 - 7)
+axH.axhline(y95, color="red", ls=":", lw=1.1)
+axH.text(3.55, y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
+cb = fig.colorbar(im, ax=axH, fraction=0.046, pad=0.12)
 cb.set_label("onset jitter (ms)")
 
-# Panel C
-axQ.plot(q10, jit_q10, "o-", color="crimson", ms=8)
+# C Q10
+axQ.plot([1, 2, 3], jitter_q10, "o-", color="crimson", ms=8)
 axQ.axhline(0.3, ls="--", color="0.4")
-axQ.text(1.05, 0.32, "adult target ~0.3 ms (Leonardo & Fee)", fontsize=8, color="0.4")
-for x, y, t in zip(q10, jit_q10, tau2):
-    axQ.annotate(f"tau2={int(round(t))} ms", (x, y), textcoords="offset points",
-                 xytext=(6, 7), fontsize=8)
-axQ.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)", ylim=(0, 0.82))
-axQ.set_title("C   jitter range across Q10 (operating point)",
-              loc="left", fontweight="bold", pad=24)
+axQ.text(1.05, 0.32, "adult target ~0.3 ms", fontsize=8, color="0.4")
+for x, y, t in zip([1, 2, 3], jitter_q10, tau2_q10):
+    axQ.annotate(f"t2={int(round(t))}ms", (x, y), textcoords="offset points",
+                 xytext=(5, 7), fontsize=7.5)
+axQ.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)",
+        ylim=(0, max(0.82, max(jitter_q10) * 1.1)))
+axQ.set_title("C   jitter vs Q10 (operating pt)", loc="left", fontweight="bold", pad=24)
+
+# D convergence
+axN.plot([2, 3, 4], jitter_conv, "o-", color="teal", ms=8)
+axN.axhline(0.3, ls="--", color="0.4")
+axN.set(xticks=[2, 3, 4], xlabel="independent LMAN inputs", ylabel="onset jitter (ms)",
+        ylim=(0, max(0.4, max(jitter_conv) * 1.2)))
+axN.set_title("D   jitter vs LMAN convergence", loc="left", fontweight="bold", pad=24)
+axNb = axN.twinx()
+axNb.plot([2, 3, 4], interburst_conv, "s--", color="gray", ms=6)
+axNb.set_ylabel("inter-burst spikes/trial", color="gray")
+axNb.set_ylim(0, 5)
+axNb.axhline(4, ls=":", color="gray", lw=0.8)
+axN.text(2, axN.get_ylim()[1] * 0.9, "model uses 2 (conservative)", fontsize=6.8, color="0.3")
 
 fig.suptitle("Figure 5. Adult RAPN spike-timing: HVC command precision with bounded "
-             "LMAN-NMDA jitter", fontweight="bold", fontsize=12, y=0.95)
-banner = ("SYNTHETIC planning drive | adult reference, Reading-1 (HVC+LMAN, no inhibition) | "
-          "LMAN gmax & rate & Q10 explored | counts = LICONN prior 20:1 | "
-          "NMDA single-tau approx, room-temp ref 23C | morphology NMO_268433 (Zemel 2023), "
-          "C_m 115.6 pF | not peer-reviewed model")
-fig.text(0.5, 0.012, banner, ha="center", fontsize=6.5, color="0.4")
+             "LMAN-NMDA jitter", fontweight="bold", fontsize=12, y=0.955)
+banner = ("SYNTHETIC drive | adult ref, directed-singing operating pt | "
+          "rates: rest ~10, directed ~21, undirected ~35 Hz (Kao 2008; Leonardo 2004) | "
+          "LMAN=2 indep axons (Garst-Orozco 2014; synapse count ~2:1, Herrmann & Arnold 1991) | "
+          "Poisson drive (directed LMAN is song-locked: conservative) | "
+          "NMDA single-tau ref23C | NMO_268433, C_m 115.6 pF | not peer-reviewed")
+fig.text(0.5, 0.012, banner, ha="center", fontsize=6.2, color="0.4")
 
 out_pdf = os.path.join(_THIS_DIR, os.pardir, os.pardir, "docs", "figures", "figure5.pdf")
 out_png = os.path.join(_THIS_DIR, os.pardir, os.pardir, "docs", "figures", "figure5.png")
@@ -338,8 +434,8 @@ fig.savefig(out_pdf)
 fig.savefig(out_png, dpi=150)
 plt.close(fig)
 
-# --- layout assertion: no two of the four panels overlap ---
-_panels = {"axR": axR, "axZ": axZ, "axH": axH, "axQ": axQ}
+# --- layout assertion: no two of the five panels overlap ---
+_panels = {"axR": axR, "axZ": axZ, "axH": axH, "axQ": axQ, "axN": axN}
 _pos = {k: ax.get_position() for k, ax in _panels.items()}
 
 
@@ -383,8 +479,8 @@ for tr, sp in enumerate(raster_spike_times):
     axA1.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
 axA1.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
 axA1.set_yticks(range(1, N_TRIALS + 1))
-axA1.set_title("Operating-point raster: LMAN gmax 3.0 nS, rate 20 Hz, Q10 2.5",
-               fontweight="bold")
+axA1.set_title(f"Operating-point raster: LMAN gmax {OP_GMAX} nS, rate {OP_RATE} Hz, "
+               f"2 inputs, Q10 2.5", fontweight="bold")
 axA1.text(0, 1.02,
           f"reliability {REL:.2f} | spikes/burst {SPB:.2f} | onset jitter {JIT:.3f} ms "
           f"| HVC-only baseline 0.000 ms (deterministic)",
@@ -403,59 +499,84 @@ axZ1.set_title(f"Burst @ 290 ms across trials (onset SD {ZOOM_SD:.3f} ms)", font
 axZ1.spines[["top", "right"]].set_visible(False)
 _save_panel(figZ, "figure5_burst_zoom")
 
-# (3) onset-jitter heatmap (gmax x rate)
-figH = plt.figure(figsize=(6, 5))
+# (3) onset-jitter heatmap (gmax x rate, 5x4) + command-driven outline + SF/MAX lines
+figH = plt.figure(figsize=(6, 5.2))
 axH1 = figH.add_subplot(111)
 imH = axH1.imshow(J, origin="lower", aspect="auto", cmap="viridis")
-axH1.set_xticks(range(3))
-axH1.set_xticklabels([5, 10, 20])
-axH1.set_yticks(range(3))
-axH1.set_yticklabels([1, 3, 5])
-axH1.set(xlabel="LMAN rate (Hz)", ylabel="LMAN gmax total (nS)")
-axH1.set_title("Onset jitter across LMAN drive", fontweight="bold")
-_vmid = 0.5 * (J.min() + J.max())
-for i in range(3):
-    for j in range(3):
-        ytxt = i - 0.30 if (i == 1 and j == 2) else i
-        axH1.text(j, ytxt, f"{J[i, j]:.2f}", ha="center", va="center",
-                  color="white" if J[i, j] < _vmid else "black", fontsize=9)
+axH1.set_xticks(range(4))
+axH1.set_xticklabels(["5", "10\n(rest)", "21\n(directed)", "35\n(undirected)"], fontsize=7.5)
+axH1.set_yticks(range(5))
+axH1.set_yticklabels([1, 3, 5, 7, 10])
+axH1.set_xlabel("LMAN rate (Hz)  ->  behavioural state")
+axH1.set_ylabel("LMAN gmax total (nS)")
+axH1.set_title("Onset jitter; command-driven region outlined", fontweight="bold")
+_vmid = 0.5 * (np.nanmin(J) + np.nanmax(J))
+for i in range(5):
+    for j in range(4):
+        axH1.text(j, i, f"{J[i, j]:.2f}", ha="center", va="center",
+                  color="white" if J[i, j] < _vmid else "black", fontsize=7.5)
         if qual[i, j]:
             axH1.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
-                                     edgecolor="red", lw=2.2))
-axH1.plot(2, 1, marker="*", color="gold", ms=17, mec="k", mew=0.7)
-axH1.axhline(2, color="white", ls=":", lw=1.3)
-axH1.text(-0.45, 2.36, "data-derived adult LMAN scale (~5 nS)", fontsize=7.5, color="0.15")
-_cbH = figH.colorbar(imH, ax=axH1, fraction=0.046, pad=0.04)
+                                     edgecolor="red", lw=2.0))
+axH1.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=16, mec="k", mew=0.7)
+axH1.axhline(2, color="white", ls=":", lw=1.1)
+axH1.text(3.55, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
+_y95 = 3 + (9.5 - 7) / (10 - 7)
+axH1.axhline(_y95, color="red", ls=":", lw=1.1)
+axH1.text(3.55, _y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
+_cbH = figH.colorbar(imH, ax=axH1, fraction=0.046, pad=0.12)
 _cbH.set_label("onset jitter (ms)")
 _save_panel(figH, "figure5_jitter_heatmap")
 
 # (4) jitter vs Q10
 figQ = plt.figure(figsize=(6, 4.5))
 axQ1 = figQ.add_subplot(111)
-axQ1.plot(q10, jit_q10, "o-", color="crimson", ms=8)
+axQ1.plot([1, 2, 3], jitter_q10, "o-", color="crimson", ms=8)
 axQ1.axhline(0.3, ls="--", color="0.4")
 axQ1.text(1.05, 0.32, "adult target ~0.3 ms (Leonardo & Fee)", fontsize=8, color="0.4")
-for x, y, t in zip(q10, jit_q10, tau2):
+for x, y, t in zip([1, 2, 3], jitter_q10, tau2_q10):
     axQ1.annotate(f"tau2={int(round(t))} ms", (x, y), textcoords="offset points",
                   xytext=(6, 7), fontsize=8)
-axQ1.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)", ylim=(0, 0.82))
+axQ1.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)",
+         ylim=(0, max(0.82, max(jitter_q10) * 1.1)))
 axQ1.set_title("Jitter range across Q10 (operating point)", fontweight="bold")
 axQ1.spines[["top", "right"]].set_visible(False)
 _save_panel(figQ, "figure5_q10")
 
+# (5) jitter vs LMAN convergence
+figN = plt.figure(figsize=(6, 4.5))
+axN1 = figN.add_subplot(111)
+axN1.plot([2, 3, 4], jitter_conv, "o-", color="teal", ms=8)
+axN1.axhline(0.3, ls="--", color="0.4")
+axN1.set(xticks=[2, 3, 4], xlabel="independent LMAN inputs", ylabel="onset jitter (ms)",
+         ylim=(0, max(0.4, max(jitter_conv) * 1.2)))
+axN1.set_title("Jitter vs LMAN convergence (operating point)", fontweight="bold")
+axN1.spines[["top"]].set_visible(False)
+axN1b = axN1.twinx()
+axN1b.plot([2, 3, 4], interburst_conv, "s--", color="gray", ms=6)
+axN1b.set_ylabel("inter-burst spikes/trial", color="gray")
+axN1b.set_ylim(0, 5)
+axN1b.axhline(4, ls=":", color="gray", lw=0.8)
+_save_panel(figN, "figure5_convergence")
+
 # ===================================================================== CAPTION STATS
-qmin, qmax = min(qband_jits), max(qband_jits)
+qmin, qmax = min(jitter_q10), max(jitter_q10)
 print("\n" + "=" * 80)
 print("CAPTION-STATS (verbatim)")
 print("=" * 80)
-print(f"  operating point        : LMAN gmax {OP_GMAX} nS, rate {OP_RATE} Hz, Q10 {Q10_OP}")
+print(f"  operating point        : LMAN gmax {OP_GMAX} nS, rate {OP_RATE} Hz, "
+      f"2 inputs, Q10 {Q10_OP}")
 print(f"  onset jitter (op)      : {op_readout['mean_jit']:.3f} ms")
 print(f"  jitter range over Q10  : {qmin:.3f}-{qmax:.3f} ms  (Q10 1.0->3.0)")
 print(f"  reliability (op)       : {op_readout['mean_rel']:.2f}")
 print(f"  spikes/burst (op)      : {op_readout['mean_spb']:.2f}")
 print(f"  inter-burst/trial (op) : {op_readout['inter_mean']:.2f} +/- {op_readout['inter_sd']:.2f}")
-print(f"  qualifying grid points : {len(qualifying)} / {len(GRID)} "
-      f"(reliab>=0.9 AND inter-burst<=4): {sorted(qualifying)}")
+print(f"  command-driven points  : {len(command_driven)} / {len(GRID)} "
+      f"(reliab>=0.9 AND inter-burst<=4): {sorted(command_driven)}")
+print(f"  SF ~5 nS driven at     : {_driven_rates(5.0)} Hz  |  "
+      f"7 nS: {_driven_rates(7.0)} Hz  10 nS: {_driven_rates(10.0)} Hz (MAX ~9.5 nS bracketed)")
+print(f"  convergence N=2,3,4    : jitter {[round(j, 3) for j in jitter_conv]} ms, "
+      f"inter-burst {[round(v, 2) for v in interburst_conv]}/trial")
 print(f"  HVC-only baseline      : jitter {P0['mean_jit']:.3f} ms (deterministic), "
       f"reliability {P0['mean_rel']:.2f}, spikes/burst {P0['mean_spb']:.2f}, "
       f"inter-burst {P0['inter_mean']:.2f}/trial")
