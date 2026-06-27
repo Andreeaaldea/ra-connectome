@@ -94,6 +94,30 @@ where `NaTa_t` (V½ ≈ −66 mV) parks silent.
   × 2 axons) and **MAX-derived ~9.5 nS** (0.38 nA / 40 mV, bracketed by the 7 and
   10 nS rows).
 
+### 2.7 How LMAN total gmax is calculated
+
+LMAN total peak NMDA conductance is **not fit** — it is swept across a physiological
+bracket derived from measured LMAN→RA EPSC amplitudes by Ohm's law:
+
+```
+g_peak = I_EPSC / (V_hold - E_NMDA)      with driving force (V_hold - E_NMDA) ~ 40 mV
+```
+
+- **SF (single-fibre) estimate ≈ 5 nS.** A single LMAN fibre EPSC of ~94 pA over a
+  ~40 mV driving force → 94 pA / 40 mV ≈ 2.35 nS per fibre; × 2 convergent fibres
+  (Garst-Orozco 2014) ≈ **4.7 nS ≈ 5 nS**.
+- **MAX (compound) estimate ≈ 9.5 nS.** The maximal LMAN-evoked EPSC (all fibres
+  recruited) of ~0.38 nA over ~40 mV → 0.38 nA / 40 mV ≈ **9.5 nS**.
+
+The grid (1, 3, 5, 7, 10 nS) spans from sub-physiological to above the MAX estimate;
+the **total** is split equally across the N independent axons (per-axon weight =
+total/N), so convergence changes granularity, not total drive.
+
+> FLAG — verify before formal use: the EPSC inputs (single-fibre ~94 pA, compound
+> ~0.38 nA) and the ~40 mV driving-force assumption are planning values taken from
+> the task brief, not yet checked against a primary source (likely Garst-Orozco 2014
+> / Stark & Perkel 1999). Treat `# CITATION_NEEDED`.
+
 ---
 
 ## 3. Function reference
@@ -161,25 +185,71 @@ fixed-step dt = 0.005 ms; mechanisms compiled from `tavares_mod` only).
 
 ---
 
-## 6. Figure 5 legend
+## 6. Figure legends
+
+### 6.1 Figure 5 — `figure5.pdf` / `.png` (reproduce: `make_figure5.py`)
 
 **Figure 5. Adult RAPN spike-timing: HVC command precision with bounded LMAN-NMDA
-jitter.** A single-compartment, area-calibrated RA projection neuron (RA1; ~115.6
-pF; Zemel 2023 morphology NMO_268433) driven by 40 HVC AMPA synapses (11 nS total;
-8 bursts × 4 spikes at 650 Hz) and 2 independent LMAN NMDA axons (Jahr–Stevens Mg
-block), held at −0.3 nA, **without inhibition**. **(A)** Spike raster over 8 trials
-at the operating point (directed singing: LMAN 3 nS, 21 Hz, Q10 2.5); grey lines
-mark the 8 HVC commands. Reliability 1.00, 3.88 spikes/burst, onset jitter 0.240 ms
-vs a deterministic 0.000 ms HVC-only baseline. **(A, inset)** the same command
-(t = 290 ms) across trials, showing onset spread. **(B)** Onset jitter (colour) over
-LMAN total conductance (1–10 nS; SF ~5 nS and MAX ~9.5 nS estimates marked) ×
-per-axon firing rate, x-axis annotated by behavioural state (rest 10, directed 21,
-undirected 35 Hz; Kao 2008, Leonardo 2004). Red outlines = command-driven cells
-(reliability ≥ 0.9 AND inter-burst ≤ 4/trial); gold star = operating point. The
-command-driven region shrinks with rate, and at physiological gmax the cell is
-already contaminated at the directed rate. **(C)** Onset jitter vs NMDA Q10 at the
-operating point (dashed = ~0.3 ms adult target; Leonardo & Fee), with effective τ₂.
-**(D)** Onset jitter (teal) and inter-burst contamination (grey) vs number of
-independent LMAN axons at fixed total conductance — convergence has little effect,
-so the 2-axon model is conservative. All drive is synthetic; not a peer-reviewed
-model. Reproducible via `src/models/make_figure5.py`.
+jitter.** A single-compartment, area-calibrated RA projection neuron (RA1; ~115.6 pF;
+Zemel 2023 morphology NMO_268433), driven by 40 HVC AMPA synapses (`Exp2Syn`, 11 nS
+total; 8 bursts of 4 spikes at 650 Hz) and 2 independent LMAN NMDA axons (Jahr–Stevens
+Mg²⁺ block), held at −0.3 nA, **without inhibition**. Spikes detected as −10 mV upward
+crossings (1 ms refractory); per command a 25 ms window gives onset latency (→ jitter),
+reliability and spikes/burst; "inter-burst" = spikes outside any command window.
+
+- **(A) Operating point — conductance trace over raster.** Two x-aligned sub-panels
+  sharing the motif-time axis. *Top:* membrane potential (Vm, dark; left axis) of one
+  representative trial with the total **g_AMPA (HVC, blue)** and **g_NMDA (LMAN, red)**
+  conductances (right axis, nS) — AMPA gives the fast per-command transients, NMDA the
+  small slow Mg-gated component. *Bottom:* spike raster (black ticks = *evoked spike*)
+  over 8 trials. Both at the operating point (directed singing: LMAN 3 nS total,
+  21 Hz/axon, 2 axons, Q10 2.5); light grey verticals = *HVC command time* (8 commands);
+  the blue shaded column marks the command (290 ms) magnified in **A'**. Header line:
+  reliability 1.00, 3.88 spikes/burst, onset jitter 0.240 ms (mean over commands), vs a
+  deterministic 0.000 ms HVC-only baseline.
+- **(A') Inset of A.** The blue-shaded 290 ms command, re-plotted as t − t_c across the
+  8 trials (blue ticks), so the trial-to-trial spread of first-spike onset (the jitter)
+  is visible directly.
+- **(B) Onset-jitter map.** Colour = onset jitter (ms; colourbar right) over LMAN total
+  conductance (rows 1/3/5/7/10 nS) × per-axon firing rate (columns), the x-axis
+  annotated by behavioural state (5; 10 rest; 21 directed; 35 undirected; Kao 2008,
+  Leonardo 2004). **Red square outline** = "HVC-linked" cell (command-driven:
+  reliability ≥ 0.9 AND inter-burst ≤ 4/trial); **gold star** = operating point (legend
+  above panel; the operating-point cell value is drawn in black on top of the star).
+  Dotted
+  lines mark the physiological conductance estimates **SF ~5 nS** and **MAX ~9.5 nS**
+  (see §2.7). The command-driven region shrinks as rate rises; at physiological gmax the
+  cell is already contaminated at the directed rate.
+- **(C) Jitter vs NMDA Q10** at the operating point (points = onset jitter; dashed =
+  ~0.3 ms adult target, Leonardo & Fee), each point annotated with the effective τ₂.
+- **(D) Jitter vs LMAN convergence.** Onset jitter (teal, left axis) and inter-burst
+  contamination (grey squares, right axis) vs number of independent LMAN axons at fixed
+  total conductance; convergence has little effect, so the 2-axon model is conservative.
+
+All drive is synthetic; directed LMAN is song-locked in vivo, so the Poisson assumption
+is jitter-conservative. Not a peer-reviewed model.
+
+### 6.2 Operating-point conductance trace — `figure5_conductance_trace.pdf` / `.png`
+(reproduce: `make_conductance_trace.py`)
+
+**Membrane potential and synaptic conductances at the Figure-5 operating point
+(directed singing: LMAN 3 nS, 21 Hz, 2 axons, Q10 2.5; no inhibition).** AMPA = HVC
+(`Exp2Syn`); NMDA = LMAN (Jahr–Stevens). g_AMPA is the sum over all 40 HVC synapses;
+g_NMDA the sum over the 2 LMAN axons.
+
+- **(A) Full motif (one trial).** Vm (dark, left axis) with the 8 command-evoked bursts;
+  **g_AMPA in blue** and **g_NMDA in red** (right axis, nS). AMPA gives fast per-command
+  transients; NMDA is the small, slow, Mg-gated sustained component. Grey verticals =
+  HVC command times (legend top-right).
+- **(B) Single command (290 ms) across 8 trials, jitter highlighted.** Individual-trial
+  Vm overlaid (grey); each trial's first-spike onset marked (orange ▾) at the −10 mV
+  detector line (dotted). The **gold band** spans the min→max first-spike onset at this
+  command (its own SD annotated). The boxed text gives the **Figure-5 onset jitter
+  (0.240 ms, mean over the 8 commands)** — the headline metric, synced to Figure 5;
+  the single-command SD differs because it is one command, not the average. Trial-0
+  g_AMPA (blue) and g_NMDA (red) overlaid (right axis).
+
+### 6.3 Standalone panels
+`figure5_raster`, `figure5_burst_zoom`, `figure5_jitter_heatmap`, `figure5_q10`,
+`figure5_convergence` (each `.pdf` + `.png`) are the individual Figure-5 panels
+re-emitted as standalone figures with the same data, legends, and honesty banner.

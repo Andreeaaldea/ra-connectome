@@ -188,6 +188,49 @@ def per_burst_readout(trials_spk):
     }
 
 
+def run_trial_trace(trial_idx, total_gmax_ns, rate_hz, q10, n_lman=N_LMAN):
+    """Like run_trial but also records Vm and total AMPA/NMDA conductance (for the
+    panel-A trace). Returns motif-aligned (t, Vm, g_AMPA_nS, g_NMDA_nS). Same model,
+    drive, and seeds as run_trial -- only extra recordings."""
+    tau1_eff, tau2_eff = tau_eff(q10)
+    soma = rig.build_cell(na_mech="nat", soma_diam=RA1_DIAM, soma_L=RA1_L)
+    hvc, lman = build_population(soma, tau1_eff, tau2_eff, n_lman)
+    bias = h.IClamp(soma(0.5))
+    bias.delay, bias.dur, bias.amp = 0.0, SETTLE_MS + MOTIF_MS, HOLD_NA
+    keep = [soma, hvc, lman, bias]
+    hvc_ncs = [h.NetCon(None, s) for s in hvc]
+    for nc in hvc_ncs:
+        nc.delay, nc.weight[0] = 0.0, W_HVC_US
+    w_lman_us = (total_gmax_ns / n_lman) * 1e-3
+    lman_ncs, levs = [], []
+    for si, s in enumerate(lman):
+        levs.append(lman_poisson_times(BASE_SEED + trial_idx * 10 + si, rate_hz))
+        nc = h.NetCon(None, s)
+        nc.delay, nc.weight[0] = 0.0, w_lman_us
+        lman_ncs.append(nc)
+    keep += [hvc_ncs, lman_ncs]
+    tv = h.Vector().record(h._ref_t)
+    vv = h.Vector().record(soma(0.5)._ref_v)
+    g_ampa1 = h.Vector().record(hvc[0]._ref_g)          # all 40 HVC identical -> x40
+    g_nmda = [h.Vector().record(s._ref_g) for s in lman]
+    h.dt = DT
+    h.finitialize(-70.0)
+    for nc in hvc_ncs:
+        for te in hvc_event_times():
+            nc.event(SETTLE_MS + te)
+    for nc, evs in zip(lman_ncs, levs):
+        for te in evs:
+            nc.event(SETTLE_MS + te)
+    h.continuerun(SETTLE_MS + MOTIF_MS)
+    t = np.asarray(tv)
+    post = t >= SETTLE_MS
+    tm = t[post] - SETTLE_MS
+    v = np.asarray(vv)[post]
+    g_a = N_HVC * np.asarray(g_ampa1)[post] * 1e3       # uS -> nS
+    g_n = np.sum([np.asarray(g)[post] for g in g_nmda], axis=0) * 1e3
+    return tm, v, g_a, g_n
+
+
 # ===================================================================== COMPUTE
 print("=" * 80)
 print("make_figure5.py  |  computing (RA1 nat cell, per-burst readout)")
@@ -325,6 +368,9 @@ ZOOM_SD = op_readout["per_cmd"][INSET_TC]["jit"]
 OP_ROW = GMAX_LIST.index(OP_GMAX)
 OP_COL = RATE_LIST.index(OP_RATE)
 
+# operating-point Vm + AMPA/NMDA conductance trace (trial 0) for the panel-A overlay
+trace_t, trace_v, trace_ga, trace_gn = run_trial_trace(0, OP_GMAX, OP_RATE, Q10_OP)
+
 # ===================================================================== FIGURE
 # PLOTTING ONLY. Binds the script's already-computed arrays into panels; no
 # simulation, parameter, or numeric metric is recomputed or altered here.
@@ -332,6 +378,7 @@ import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
 # (BURST_TIMES, raster_spike_times, REL/SPB/JIT, zoom_spike_times, ZOOM_SD, J, qual,
@@ -340,32 +387,63 @@ from matplotlib.patches import Rectangle  # noqa: E402
 fig = plt.figure(figsize=(14, 8.6))
 gs = fig.add_gridspec(2, 6, height_ratios=[1.0, 1.05], hspace=0.5, wspace=1.7,
                       left=0.06, right=0.95, top=0.85, bottom=0.10)
-axR = fig.add_subplot(gs[0, 0:4])
+# Panel A is split into a Vm/conductance trace (top) over the raster (bottom),
+# sharing the motif-time x-axis so they align.
+gsA = gs[0, 0:4].subgridspec(2, 1, height_ratios=[1.0, 1.3], hspace=0.12)
+axTrace = fig.add_subplot(gsA[0])
+axR = fig.add_subplot(gsA[1], sharex=axTrace)
 axZ = fig.add_subplot(gs[0, 4:6])
 axH = fig.add_subplot(gs[1, 0:2])
 axQ = fig.add_subplot(gs[1, 2:4])
 axN = fig.add_subplot(gs[1, 4:6])
 
-# A raster (operating point)
+# A (top) Vm + AMPA/NMDA conductance trace (trial 1), aligned over the raster
 for tc in BURST_TIMES:
-    axR.axvline(tc, color="0.85", lw=1, zorder=0)
+    axTrace.axvline(tc, color="0.85", lw=1, zorder=0)
+axTrace.axvspan(INSET_TC - 2.5, INSET_TC + BURST_WIN_MS, color="#1f77b4", alpha=0.12, zorder=0)
+axTrace.plot(trace_t, trace_v, color="0.15", lw=0.6, zorder=3, label="Vm")
+axTrace.set_ylabel("Vm (mV)")
+axTrace.tick_params(labelbottom=False)
+axTg = axTrace.twinx()
+axTg.plot(trace_t, trace_ga, color="#1f77b4", lw=0.9, label="g_AMPA (HVC)")
+axTg.plot(trace_t, trace_gn, color="#d62728", lw=1.0, label="g_NMDA (LMAN)")
+axTg.set_ylabel("g (nS)")
+axTg.set_ylim(bottom=0)
+axTrace.set_title(f"A   Operating point = {OP_STATE}: LMAN {OP_GMAX} nS, {OP_RATE} Hz, "
+                  f"2 inputs, Q10 2.5", loc="left", fontweight="bold", pad=22)
+axTrace.text(0, 1.04,
+             f"reliability {REL:.2f}  |  spikes/burst {SPB:.2f}  |  onset jitter {JIT:.3f} ms "
+             f" |  HVC-only baseline 0.000 ms (deterministic)",
+             transform=axTrace.transAxes, fontsize=8, color="0.25")
+_hTr, _lTr = axTrace.get_legend_handles_labels()
+_hTg, _lTg = axTg.get_legend_handles_labels()
+axTrace.legend(_hTr + _hTg, _lTr + _lTg, loc="upper right", fontsize=6.5,
+               ncol=3, framealpha=0.9, handlelength=1.2, columnspacing=1.0)
+for s in ("top",):
+    axTrace.spines[s].set_visible(False)
+
+# A (bottom) raster (operating point), x-aligned with the trace above
+for i, tc in enumerate(BURST_TIMES):
+    axR.axvline(tc, color="0.85", lw=1, zorder=0,
+                label="HVC command time" if i == 0 else None)
+axR.axvspan(INSET_TC - 2.5, INSET_TC + BURST_WIN_MS, color="#1f77b4", alpha=0.12,
+            zorder=0, label="command shown in A' inset")
 for tr, sp in enumerate(raster_spike_times):
-    axR.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
+    axR.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1,
+             label="evoked spike" if tr == 0 else None)
 axR.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
 axR.set_yticks(range(1, N_TRIALS + 1))
-axR.set_title(f"A   Operating point = {OP_STATE}: LMAN {OP_GMAX} nS, {OP_RATE} Hz, "
-              f"2 inputs, Q10 2.5", loc="left", fontweight="bold", pad=24)
-axR.text(0, 1.025,
-         f"reliability {REL:.2f}  |  spikes/burst {SPB:.2f}  |  onset jitter {JIT:.3f} ms  "
-         f"|  HVC-only baseline 0.000 ms (deterministic)",
-         transform=axR.transAxes, fontsize=8.5, color="0.25")
+axR.legend(loc="lower right", fontsize=7, ncol=3, framealpha=0.95,
+           handlelength=1.2, columnspacing=1.0, borderpad=0.3)
 
-# A zoom
+# A' zoom (inset of A)
 for tr, sp in enumerate(zoom_spike_times):
     axZ.plot(sp, np.full_like(sp, tr + 1), "|", color="C0", ms=7, mew=1.1)
-axZ.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
+axZ.set(xlim=(0, BURST_WIN_MS), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)",
+        ylabel="trial")
 axZ.set_yticks(range(1, N_TRIALS + 1))
-axZ.set_title("A (inset)   burst @ 290 ms", loc="left", fontsize=9, pad=24)
+axZ.set_title("A'   inset of A: command @ 290 ms across trials (4 spikes/burst)",
+              loc="left", fontsize=9, pad=24)
 
 # B heatmap (J = 5x4 jitter grid; qual = command-driven mask)
 im = axH.imshow(J, origin="lower", aspect="auto", cmap="viridis")
@@ -375,48 +453,66 @@ axH.set_yticks(range(5))
 axH.set_yticklabels([1, 3, 5, 7, 10])
 axH.set_xlabel("LMAN rate (Hz)  ->  behavioural state")
 axH.set_ylabel("LMAN gmax total (nS)")
-axH.set_title("B   onset jitter; command-driven region outlined",
+axH.set_title("B   onset jitter; HVC-linked region outlined",
               loc="left", fontweight="bold", pad=24)
 vmid = 0.5 * (np.nanmin(J) + np.nanmax(J))
 for i in range(5):
     for j in range(4):
+        is_op = (i == OP_ROW and j == OP_COL)
         axH.text(j, i, f"{J[i, j]:.2f}", ha="center", va="center",
-                 color="white" if J[i, j] < vmid else "black", fontsize=7.5)
+                 color="black" if (is_op or J[i, j] >= vmid) else "white",
+                 fontsize=8.5 if is_op else 7.5, fontweight="bold" if is_op else "normal",
+                 zorder=6 if is_op else 3)
         if qual[i, j]:
             axH.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
                                     edgecolor="red", lw=2.0))
-axH.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=16, mec="k", mew=0.7)
+axH.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=12, mec="k", mew=0.7, zorder=4)
 axH.axhline(2, color="white", ls=":", lw=1.1)
-axH.text(3.55, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
+axH.text(3.62, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
 y95 = 3 + (9.5 - 7) / (10 - 7)
 axH.axhline(y95, color="red", ls=":", lw=1.1)
-axH.text(3.55, y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
-cb = fig.colorbar(im, ax=axH, fraction=0.046, pad=0.12)
+axH.text(3.62, y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
+cb = fig.colorbar(im, ax=axH, fraction=0.046, pad=0.30)
 cb.set_label("onset jitter (ms)")
+_b_handles = [
+    Line2D([0], [0], marker="*", color="none", markerfacecolor="gold",
+           markeredgecolor="k", markersize=11, label="operating point"),
+    Line2D([0], [0], marker="s", color="none", markerfacecolor="none",
+           markeredgecolor="red", markeredgewidth=2.0, markersize=11,
+           label="HVC-linked"),
+]
+axH.legend(handles=_b_handles, loc="lower left", bbox_to_anchor=(0.0, 1.0),
+           fontsize=6.5, framealpha=0.0, ncol=2, handlelength=1.0,
+           columnspacing=1.0, borderpad=0.1)
 
 # C Q10
-axQ.plot([1, 2, 3], jitter_q10, "o-", color="crimson", ms=8)
-axQ.axhline(0.3, ls="--", color="0.4")
-axQ.text(1.05, 0.32, "adult target ~0.3 ms", fontsize=8, color="0.4")
+axQ.plot([1, 2, 3], jitter_q10, "o-", color="crimson", ms=8, label="onset jitter")
+axQ.axhline(0.3, ls="--", color="0.4", label="adult target ~0.3 ms")
 for x, y, t in zip([1, 2, 3], jitter_q10, tau2_q10):
     axQ.annotate(f"t2={int(round(t))}ms", (x, y), textcoords="offset points",
                  xytext=(5, 7), fontsize=7.5)
+axQ.legend(loc="upper right", fontsize=6.5, framealpha=0.9, handlelength=1.3)
 axQ.set(xticks=[1, 2, 3], xlabel="NMDA Q10", ylabel="onset jitter (ms)",
         ylim=(0, max(0.82, max(jitter_q10) * 1.1)))
 axQ.set_title("C   jitter vs Q10 (operating pt)", loc="left", fontweight="bold", pad=24)
 
 # D convergence
-axN.plot([2, 3, 4], jitter_conv, "o-", color="teal", ms=8)
-axN.axhline(0.3, ls="--", color="0.4")
+axN.plot([2, 3, 4], jitter_conv, "o-", color="teal", ms=8, label="onset jitter (left)")
+axN.axhline(0.3, ls="--", color="0.4", label="adult target ~0.3 ms")
 axN.set(xticks=[2, 3, 4], xlabel="independent LMAN inputs", ylabel="onset jitter (ms)",
         ylim=(0, max(0.4, max(jitter_conv) * 1.2)))
 axN.set_title("D   jitter vs LMAN convergence", loc="left", fontweight="bold", pad=24)
 axNb = axN.twinx()
-axNb.plot([2, 3, 4], interburst_conv, "s--", color="gray", ms=6)
+axNb.plot([2, 3, 4], interburst_conv, "s--", color="gray", ms=6,
+          label="inter-burst spikes (right)")
 axNb.set_ylabel("inter-burst spikes/trial", color="gray")
 axNb.set_ylim(0, 5)
 axNb.axhline(4, ls=":", color="gray", lw=0.8)
 axN.text(2, axN.get_ylim()[1] * 0.9, "model uses 2 (conservative)", fontsize=6.8, color="0.3")
+_dL, _dLl = axN.get_legend_handles_labels()
+_dR, _dRl = axNb.get_legend_handles_labels()
+axN.legend(_dL + _dR, _dLl + _dRl, loc="upper center", fontsize=6.3, framealpha=0.9,
+           handlelength=1.3)
 
 fig.suptitle("Figure 5. Adult RAPN spike-timing: HVC command precision with bounded "
              "LMAN-NMDA jitter", fontweight="bold", fontsize=12, y=0.955)
@@ -434,8 +530,8 @@ fig.savefig(out_pdf)
 fig.savefig(out_png, dpi=150)
 plt.close(fig)
 
-# --- layout assertion: no two of the five panels overlap ---
-_panels = {"axR": axR, "axZ": axZ, "axH": axH, "axQ": axQ, "axN": axN}
+# --- layout assertion: no two panels overlap (trace + raster + B/C/D + inset) ---
+_panels = {"axTrace": axTrace, "axR": axR, "axZ": axZ, "axH": axH, "axQ": axQ, "axN": axN}
 _pos = {k: ax.get_position() for k, ax in _panels.items()}
 
 
@@ -473,10 +569,12 @@ print("\nstandalone panels:")
 # (1) operating-point raster
 figA = plt.figure(figsize=(9, 4))
 axA1 = figA.add_subplot(111)
-for tc in BURST_TIMES:
-    axA1.axvline(tc, color="0.85", lw=1, zorder=0)
+for i, tc in enumerate(BURST_TIMES):
+    axA1.axvline(tc, color="0.85", lw=1, zorder=0,
+                 label="HVC command time" if i == 0 else None)
 for tr, sp in enumerate(raster_spike_times):
-    axA1.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1)
+    axA1.plot(sp, np.full_like(sp, tr + 1), "|", color="k", ms=7, mew=1.1,
+              label="evoked spike" if tr == 0 else None)
 axA1.set(xlim=(0, 500), ylim=(0.4, N_TRIALS + 0.6), xlabel="motif time (ms)", ylabel="trial")
 axA1.set_yticks(range(1, N_TRIALS + 1))
 axA1.set_title(f"Operating-point raster: LMAN gmax {OP_GMAX} nS, rate {OP_RATE} Hz, "
@@ -485,6 +583,7 @@ axA1.text(0, 1.02,
           f"reliability {REL:.2f} | spikes/burst {SPB:.2f} | onset jitter {JIT:.3f} ms "
           f"| HVC-only baseline 0.000 ms (deterministic)",
           transform=axA1.transAxes, fontsize=8, color="0.25")
+axA1.legend(loc="lower right", fontsize=7, ncol=2, framealpha=0.95, handlelength=1.2)
 axA1.spines[["top", "right"]].set_visible(False)
 _save_panel(figA, "figure5_raster")
 
@@ -493,9 +592,11 @@ figZ = plt.figure(figsize=(5, 4))
 axZ1 = figZ.add_subplot(111)
 for tr, sp in enumerate(zoom_spike_times):
     axZ1.plot(sp, np.full_like(sp, tr + 1), "|", color="C0", ms=7, mew=1.1)
-axZ1.set(xlim=(0, 12), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)", ylabel="trial")
+axZ1.set(xlim=(0, BURST_WIN_MS), ylim=(0.4, N_TRIALS + 0.6), xlabel="t - t_c (ms)",
+         ylabel="trial")
 axZ1.set_yticks(range(1, N_TRIALS + 1))
-axZ1.set_title(f"Burst @ 290 ms across trials (onset SD {ZOOM_SD:.3f} ms)", fontweight="bold")
+axZ1.set_title(f"Burst @ 290 ms across trials (4 spikes/burst, onset SD {ZOOM_SD:.3f} ms)",
+               fontweight="bold")
 axZ1.spines[["top", "right"]].set_visible(False)
 _save_panel(figZ, "figure5_burst_zoom")
 
@@ -509,23 +610,34 @@ axH1.set_yticks(range(5))
 axH1.set_yticklabels([1, 3, 5, 7, 10])
 axH1.set_xlabel("LMAN rate (Hz)  ->  behavioural state")
 axH1.set_ylabel("LMAN gmax total (nS)")
-axH1.set_title("Onset jitter; command-driven region outlined", fontweight="bold")
+axH1.set_title("Onset jitter; HVC-linked region outlined", fontweight="bold")
 _vmid = 0.5 * (np.nanmin(J) + np.nanmax(J))
 for i in range(5):
     for j in range(4):
+        is_op = (i == OP_ROW and j == OP_COL)
         axH1.text(j, i, f"{J[i, j]:.2f}", ha="center", va="center",
-                  color="white" if J[i, j] < _vmid else "black", fontsize=7.5)
+                  color="black" if (is_op or J[i, j] >= _vmid) else "white",
+                  fontsize=8.5 if is_op else 7.5, fontweight="bold" if is_op else "normal",
+                  zorder=6 if is_op else 3)
         if qual[i, j]:
             axH1.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
                                      edgecolor="red", lw=2.0))
-axH1.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=16, mec="k", mew=0.7)
+axH1.plot(OP_COL, OP_ROW, marker="*", color="gold", ms=12, mec="k", mew=0.7, zorder=4)
 axH1.axhline(2, color="white", ls=":", lw=1.1)
-axH1.text(3.55, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
+axH1.text(3.62, 2, "SF ~5", fontsize=6.5, color="0.25", va="center")
 _y95 = 3 + (9.5 - 7) / (10 - 7)
 axH1.axhline(_y95, color="red", ls=":", lw=1.1)
-axH1.text(3.55, _y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
-_cbH = figH.colorbar(imH, ax=axH1, fraction=0.046, pad=0.12)
+axH1.text(3.62, _y95, "MAX ~9.5", fontsize=6.5, color="crimson", va="center")
+_cbH = figH.colorbar(imH, ax=axH1, fraction=0.046, pad=0.30)
 _cbH.set_label("onset jitter (ms)")
+axH1.legend(handles=[
+    Line2D([0], [0], marker="*", color="none", markerfacecolor="gold",
+           markeredgecolor="k", markersize=11, label="operating point"),
+    Line2D([0], [0], marker="s", color="none", markerfacecolor="none",
+           markeredgecolor="red", markeredgewidth=2.0, markersize=11,
+           label="HVC-linked"),
+], loc="lower left", bbox_to_anchor=(0.0, 1.02), fontsize=7, framealpha=0.0,
+   ncol=2, handlelength=1.0)
 _save_panel(figH, "figure5_jitter_heatmap")
 
 # (4) jitter vs Q10
